@@ -1,0 +1,55 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+
+# NuGet
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# User and IDE files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+*.iml
+
+# Logs and diagnostics
+*.log
+*.binlog
+TestResults/
+[Tt]est[Rr]esult*/
+CodeCoverage/
+coverage/
+
+# OS/editor temporary files
+.DS_Store
+Thumbs.db
+~$*
+*~
+
+# Local secrets and environment files
+.env
+.env.*
+*.local.json
+
+# Local databases and generated data
+*.db
+*.sqlite
+*.sqlite3
+*.db3
+*.bak
+data/
+storage/
+
+# Generated documentation/package output
+docs/_site/
+site/
