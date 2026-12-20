@@ -1,5 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AILin/AILin.csproj" />
+    <Project Path="src/AILin.Assistant/AILin.Assistant.csproj" />
+    <Project Path="src/AILin.Assistant.Blazor/AILin.Assistant.Blazor.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AILin.Tests/AILin.Tests.csproj" />
   </Folder>
 </Solution>

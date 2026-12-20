@@ -53,3 +53,4 @@ storage/
 # Generated documentation/package output
 docs/_site/
 site/
+artifacts/
