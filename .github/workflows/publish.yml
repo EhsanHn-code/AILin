@@ -1,0 +1,32 @@
+name: Publish packages
+
+# Publishes AILin, AILin.Assistant and AILin.Assistant.Blazor to GitHub Packages of the owner.
+# Release: raise <Version> in Directory.Build.props and merge to main. Existing versions are skipped.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build AILin.slnx --configuration Release
+      - run: dotnet test AILin.slnx --configuration Release --no-build
+      - run: dotnet pack AILin.slnx --configuration Release --no-build --output artifacts
+      - name: Push to GitHub Packages
+        run: |
+          dotnet nuget push "artifacts/*.nupkg" \
+            --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            --api-key "${{ secrets.GITHUB_TOKEN }}" \
+            --skip-duplicate

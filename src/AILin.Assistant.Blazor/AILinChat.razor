@@ -1,0 +1,248 @@
+@namespace AILin.Assistant.Blazor
+@implements IDisposable
+@inject IAILinAssistant Assistant
+@inject NavigationManager Navigation
+
+@* AiLin chat: round button at the bottom right, panel above it. Needs an interactive render mode. *@
+<div class="ailin @(_open ? "ailin-open" : null)" style="@Style">
+    @if (_open)
+    {
+        <section class="ailin-panel" role="dialog" aria-label="@Title">
+            <header class="ailin-header">
+                <img src="@IconUrl" alt="" class="ailin-header-icon" />
+                <div class="ailin-header-text">
+                    <strong>@Title</strong>
+                    @if (!string.IsNullOrEmpty(Subtitle))
+                    {
+                        <small>@Subtitle</small>
+                    }
+                </div>
+                @if (_messages.Count > 0)
+                {
+                    <button type="button" class="ailin-icon-button" title="@Texts.Clear" @onclick="Clear">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" /></svg>
+                    </button>
+                }
+                <button type="button" class="ailin-icon-button" title="@Texts.Close" @onclick="Toggle">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+            </header>
+
+            <div class="ailin-messages" @ref="_list">
+                <div class="ailin-message ailin-bot">@Texts.Greeting</div>
+
+                @foreach (var fact in _facts.Where(f => f.Severity is "warning" or "error"))
+                {
+                    <div class="ailin-fact ailin-fact-@fact.Severity">
+                        @if (fact.Link is not null)
+                        {
+                            <a href="@fact.Link">@fact.Text</a>
+                        }
+                        else
+                        {
+                            @fact.Text
+                        }
+                    </div>
+                }
+
+                @if (_messages.Count == 0 && Suggestions.Count > 0)
+                {
+                    <div class="ailin-suggestions">
+                        @foreach (var suggestion in Suggestions)
+                        {
+                            <button type="button" @onclick="() => AskAsync(suggestion)">@suggestion</button>
+                        }
+                    </div>
+                }
+
+                @foreach (var message in _messages)
+                {
+                    @if (message.FromUser)
+                    {
+                        <div class="ailin-message ailin-user">@message.Text</div>
+                    }
+                    else
+                    {
+                        <div class="ailin-message ailin-bot">
+                            @((MarkupString)SimpleMarkdown.ToHtml(message.Text))
+                            @if (message.Sources.Count > 0)
+                            {
+                                <div class="ailin-sources">
+                                    <span>@Texts.Sources:</span>
+                                    @foreach (var source in message.Sources)
+                                    {
+                                        @if (source.Link is not null)
+                                        {
+                                            <a href="@source.Link">@source.Title</a>
+                                        }
+                                        else
+                                        {
+                                            <span>@source.Title</span>
+                                        }
+                                    }
+                                </div>
+                            }
+                            @if (message.WithoutModel)
+                            {
+                                <div class="ailin-note">@Texts.WithoutModel</div>
+                            }
+                        </div>
+                    }
+                }
+
+                @if (_busy)
+                {
+                    <div class="ailin-message ailin-bot ailin-thinking"><span></span><span></span><span></span> @Texts.Thinking</div>
+                }
+            </div>
+
+            <form class="ailin-input" @onsubmit="SubmitAsync">
+                <input @bind="_question" @bind:event="oninput" placeholder="@Texts.Placeholder" maxlength="1000" aria-label="@Texts.Placeholder" />
+                <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_question))" title="@Texts.Send">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2-7-8-1z" /></svg>
+                </button>
+            </form>
+        </section>
+    }
+
+    <button type="button" class="ailin-launcher" title="@(_open ? Texts.Close : Texts.Open)" aria-expanded="@_open" @onclick="Toggle">
+        <img src="@IconUrl" alt="@Title" />
+        @if (!_open && _facts.Any(f => f.Severity is "warning" or "error"))
+        {
+            <span class="ailin-badge">@_facts.Count(f => f.Severity is "warning" or "error")</span>
+        }
+    </button>
+</div>
+
+@code {
+    /// <summary>Name in the header.</summary>
+    [Parameter] public string Title { get; set; } = "AiLin";
+
+    [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>Two-letter language of answers and texts.</summary>
+    [Parameter] public string Language { get; set; } = "de";
+
+    /// <summary>Roles of the person; sources can hide what they may not use.</summary>
+    [Parameter] public IReadOnlyCollection<string> Roles { get; set; } = [];
+
+    /// <summary>Questions shown as buttons before the first message.</summary>
+    [Parameter] public IReadOnlyList<string> Suggestions { get; set; } = [];
+
+    [Parameter] public AILinTexts? CustomTexts { get; set; }
+
+    /// <summary>Icon of the assistant; default is the AiLin icon of this package.</summary>
+    [Parameter] public string IconUrl { get; set; } = "_content/AILin.Assistant.Blazor/ailin.svg";
+
+    /// <summary>Extra CSS on the wrapper, e.g. to move it ("right: 5rem").</summary>
+    [Parameter] public string? Style { get; set; }
+
+    private sealed record ChatMessage(bool FromUser, string Text, IReadOnlyList<AssistantSource> Sources, bool WithoutModel);
+
+    private readonly List<ChatMessage> _messages = [];
+    private IReadOnlyList<AssistantFact> _facts = [];
+    private ElementReference _list;
+    private string? _question;
+    private bool _open;
+    private bool _busy;
+    private bool _scroll;
+
+    private AILinTexts Texts => CustomTexts ?? AILinTexts.For(Language);
+
+    private AssistantContext Context => new(Language, Roles, "/" + Navigation.ToBaseRelativePath(Navigation.Uri));
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        await LoadFactsAsync();
+    }
+
+    private async Task LoadFactsAsync()
+    {
+        try
+        {
+            _facts = await Assistant.GetFactsAsync(Context);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _facts = [];
+        }
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        _ = InvokeAsync(async () =>
+        {
+            await LoadFactsAsync();
+            StateHasChanged();
+        });
+
+    private async Task Toggle()
+    {
+        _open = !_open;
+
+        if (_open)
+        {
+            await LoadFactsAsync();
+            _scroll = true;
+        }
+    }
+
+    private void Clear() => _messages.Clear();
+
+    private Task SubmitAsync() => AskAsync(_question);
+
+    private async Task AskAsync(string? question)
+    {
+        if (_busy || string.IsNullOrWhiteSpace(question))
+        {
+            return;
+        }
+
+        var history = _messages
+            .Select(m => m.FromUser ? AILinMessage.User(m.Text) : AILinMessage.Assistant(m.Text))
+            .ToList();
+
+        _messages.Add(new ChatMessage(true, question.Trim(), [], false));
+        _question = null;
+        _busy = true;
+        _scroll = true;
+        StateHasChanged();
+
+        try
+        {
+            var answer = await Assistant.AskAsync(question, Context, history);
+            _messages.Add(new ChatMessage(false, answer.Text, answer.Sources, !answer.UsedModel));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _messages.Add(new ChatMessage(false, Texts.Failed, [], false));
+        }
+        finally
+        {
+            _busy = false;
+            _scroll = true;
+        }
+    }
+
+    [Inject] private Microsoft.JSInterop.IJSRuntime JS { get; set; } = null!;
+
+    private Microsoft.JSInterop.IJSObjectReference? _module;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scroll && _open)
+        {
+            _scroll = false;
+            try
+            {
+                _module ??= await JS.InvokeAsync<Microsoft.JSInterop.IJSObjectReference>("import", "./_content/AILin.Assistant.Blazor/ailin.js");
+                await _module.InvokeVoidAsync("scrollToEnd", _list);
+            }
+            catch (Exception exception) when (exception is Microsoft.JSInterop.JSException or InvalidOperationException or TaskCanceledException)
+            {
+            }
+        }
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}
